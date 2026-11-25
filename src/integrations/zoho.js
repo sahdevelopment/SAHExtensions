@@ -74,6 +74,7 @@ export class ZohoIntegration extends Integration {
         if(isTicket) {
             integration.OnClick("toEditTicket", () => window.location.href = window.location.href.replace("details", "edit"));
             integration.OnClick("toEditCustomer", async() => await this.EditCustomer());
+            integration.OnClick("toCreateAppointment", this.CreateAppointment.bind(this));
 
             let htmlInjected = false;
             integration.AddPostInjectionHandler(() => {
@@ -168,6 +169,16 @@ export class ZohoIntegration extends Integration {
         }).click();
     }
 
+    CreateAppointment() {
+        const ticketID = this.zoho.GetCurrentTicketID();
+        const planUrl = `https://app.studentaanhuis.nl/appointments?ticket=${ticketID}`;
+        Object.assign(document.createElement("a"), {
+            target: "_blank",
+            rel: "noopener noreferrer",
+            href: planUrl,
+        }).click();
+    }
+
     async SendCurrentToSteam() {
         const customerID = await this.zoho.GetCurrentCustomerID();
         if(!customerID) {
@@ -239,7 +250,7 @@ export class ZohoIntegration extends Integration {
 
         status.innerText = "Klant profiel compleet";
         status.classList.toggle("sah-ticket-status-good");
-        const houseNumberGetter = /.+\s([0-9]+.+)/;
+        const houseNumberGetter = /.+\s([0-9]+.*)/;
         const results = houseNumberGetter.exec(customer.street);
         if(!results || results.length < 2 || !results[1]) {
             ErrorHandler.Error(`Kon huisnummer niet vinden in ${customer.street}`);
