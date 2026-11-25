@@ -7,6 +7,9 @@ import { SteamMonitor } from "../libs/steam-monitor";
 import { Toast } from "../libs/toast-output.js";
 import { Config } from "../libs/global-values";
 import { ErrorHandler } from "../libs/error-handler.js";
+import { HtmlIntegration } from "../libs/htmlintegration";
+import OpenInZohoBtnHTML from "../html/steam-kcc-zoho-btn.html";
+
 
 export class SteamIntegration extends Integration {
     urlRegex = /https:\/\/studentaanhuis\.steam\.eu\.com\/tm\/.*/;
@@ -37,11 +40,15 @@ export class SteamIntegration extends Integration {
         //Communication
         const host = "steam";
         this.client = new TabClient(host);
-        this.client.AddOnSendFailedHandler((toHost, path, payload) =>  this.toasts.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
+        this.client.AddOnSendFailedHandler((toHost, _, __) =>  this.toasts.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
 
         this.server = new TabServer(host);
 
         this.server.Map("fillForm", this.FillForm.bind(this));
+
+        //Open In Zoho KCC Button
+        const integration = new HtmlIntegration(OpenInZohoBtnHTML, "openInZohoBtn", () => Steam.GetKCCCampagne(), false);
+        integration.OnClick("openInZohoBtn", async() => await this.OpenOrCreateCustomerInZoho());
 
         //Monitor Steam
         this.monitor = new SteamMonitor();
@@ -52,6 +59,7 @@ export class SteamIntegration extends Integration {
         //this.monitor.Enable();
         this.server.StartListen();
         this.client.Start();
+        integration.Enable();
     }
 
     OnRecordOpened(record) {
@@ -187,5 +195,34 @@ export class SteamIntegration extends Integration {
             "(Vrijblijvend) advies/oplossing:": this.templates.HOA.Advice.Execute(templateData),
         });
         Toast.Success("Gegevens ingevuld!");
+    }
+
+    async OpenOrCreateCustomerInZoho() {
+        let query = "";
+        const phone = Steam.GetBox(13070);
+        const customerNumber = Steam.GetBox(14120);
+        const lastName = Steam.GetBox(13069);
+        if((!phone) && (!customerNumber)) {
+            ErrorHandler.Error("Zoeken naar een klant vereist een telefoonnummer of klantnummer.");
+            return;
+        }
+        if(phone) query += `${phone} `;
+        if(customerNumber) query += `${customerNumber} `;
+        if(lastName) query += `${lastName}`;
+        
+        if(query.length < 5) {
+            ErrorHandler.Error(`Ongeldige zoekopdracht: ${query}`);
+            return;
+        }
+
+        const request = {
+            phone: phone,
+            customerNumber: customerNumber,
+            lastName: lastName,
+            query: query
+        };
+        
+        this.client.SendTabRequest("zoho", "openOrCreateCustomer", request);
+        Toast.Info("Verzoek naar zoho verzonden!");
     }
 }

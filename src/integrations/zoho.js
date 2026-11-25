@@ -42,7 +42,7 @@ export class ZohoIntegration extends Integration {
         //Communication
         const host = "zoho";
         this.client = new TabClient(host);
-        this.client.AddOnSendFailedHandler((toHost, path, payload) =>  ErrorHandler.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
+        this.client.AddOnSendFailedHandler((toHost, _, __) =>  ErrorHandler.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
 
         const mainTab = new MainTabMonitor("ZOHO-MAIN-TAB-LOCK");
         mainTab.OnPromote(() => {
@@ -50,6 +50,7 @@ export class ZohoIntegration extends Integration {
 
             this.server.Map("openCustomer", async(req) => await this.OpenCustomer(req));
             this.server.Map("sendHoaAppointmentToSteam", async(req) => await this.SendHOAAppointmentToSteam(req));
+            this.server.Map("openOrCreateCustomer", async(req) => await this.OpenOrCreateCustomer(req));
 
             this.server.StartListen();
 
@@ -59,7 +60,7 @@ export class ZohoIntegration extends Integration {
 
         //Integration
         TM.AddStyle(ZohoCSS);
-        const isTicket = /.+\/tickets\/.+/.test(window.location.href);
+        const isTicket = /.+\/tickets\/details\/.+/.test(window.location.href);
         const integration = new HtmlIntegration(isTicket ? ZohoTicketHTML : ZohoCustomerHTML, "zoho-integrations", () => {
             if(isTicket) return document.querySelector(".zd_v2-ticketleftpanelform-propertiesSection");
 
@@ -79,16 +80,24 @@ export class ZohoIntegration extends Integration {
             let htmlInjected = false;
             integration.AddPostInjectionHandler(() => {
                 htmlInjected = true;
-                if(tokensCollected) this.UpdateCustomerProfileStatus();
+                if(tokensCollected) this.MonitorTicket();
             });
             onTokensCollected.push(() => {
-                if(htmlInjected) this.UpdateCustomerProfileStatus();
+                if(htmlInjected) this.MonitorTicket();
             });
         }
 
         this.client.Start();
         integration.Enable();        
     }
+
+    async MonitorTicket() {
+        this.UpdateCustomerProfileStatus();
+        const oldUrl = window.location.href;
+        while(window.location.href === oldUrl) await new Promise(r => setTimeout(r, 500));
+        if(/.+\/tickets\/details\/.+/.test(window.location.href)) this.MonitorTicket();
+    }
+
 
     async GetCustomerID(req) {
         const query = req.data.query;
@@ -117,6 +126,23 @@ export class ZohoIntegration extends Integration {
 
         const customerID = customers[0];
         return [true, customerID];
+    }
+
+    async OpenOrCreateCustomer(req) {
+        if(!req || !req.data) return;
+
+        const [success, customerID] = await this.GetCustomerID(req);
+        if(success) {
+            const url = `https://desk.zoho.eu/agent/sahnl/sahnl/klanten/details/${customerID}`;
+            
+            if(Config.Get("general.zohonewtab")) window.open(url);
+            else window.location.href = url;
+
+            return;
+        }
+
+        //TODO open create customer
+        Toast.Info("Klant bestaat nog niet, dit moet nog gefixt worden TODO");
     }
 
     async OpenCustomer(req) {
@@ -223,33 +249,42 @@ export class ZohoIntegration extends Integration {
     }
 
     async UpdateCustomerProfileStatus() {
+        const status = document.getElementById("sah-ticket-profile-status");
+        const avg = document.getElementById("sah-ticket-avg-check");
+
+        if(!status || !avg) {
+            ErrorHandler.Error("Automatische klant check werkt niet omdat de HTML niet aan de pagina is toegevoegd.");
+            return;
+        }
+
+        status.innerText = "Klant profiel laden...";
+        status.classList.toggle("sah-ticket-status-bad", false);
+        status.classList.toggle("sah-ticket-status-good", false);
+        avg.innerText = "";
+        
         const customerID = await this.zoho.GetCurrentCustomerID();
         if(!customerID) {
             ErrorHandler.Error("Kan klant profiel niet vinden, klant ID ongeldig");
             return;
         }
+        
         const customer = await this.zoho.GetCustomerDetails(customerID);
         if(!customer) {
             ErrorHandler.Error("Kan klant profiel niet laden, klant niet gevonden.");
             return;
         }
 
-        const status = document.getElementById("sah-ticket-profile-status");
-        const avg = document.getElementById("sah-ticket-avg-check");
-        if(!status || !avg) {
-            ErrorHandler.Error("Automatische klant check werkt niet omdat de HTML niet aan de pagina is toegevoegd.");
-            return;
-        }
-
         if(!this.ValidateCustomer(customer)) {
-            status.classList.toggle("sah-ticket-status-bad");
+            status.classList.toggle("sah-ticket-status-bad", true);
+            status.classList.toggle("sah-ticket-status-good", false);
             status.innerText = "Klant profiel incompleet";
             avg.innerText = "Vul het klantprofiel aan!";
             return;
         }
 
         status.innerText = "Klant profiel compleet";
-        status.classList.toggle("sah-ticket-status-good");
+        status.classList.toggle("sah-ticket-status-good", true);
+        status.classList.toggle("sah-ticket-status-bad", false);
         const houseNumberGetter = /.+\s([0-9]+.*)/;
         const results = houseNumberGetter.exec(customer.street);
         if(!results || results.length < 2 || !results[1]) {

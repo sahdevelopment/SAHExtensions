@@ -151,7 +151,7 @@ export class Zoho {
     async SearchCustomers(query) {
         const klantOpties = await this.GlobalSearch(query);
 
-        if(!klantOpties || klantOpties.data.length < 1) {
+        if(!klantOpties || !klantOpties.data || klantOpties.data.length < 1) {
             return [];
         }
 
