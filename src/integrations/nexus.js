@@ -57,9 +57,51 @@ export class NexusIntegration extends Integration {
             } else ErrorHandler.Error("Kon werkbon pin niet kopiëren.");
         });
 
+        //Color appointments
+        if(window.location.href.match(/https:\/\/app\.studentaanhuis\.nl\/appointments\/new\/.+/) || 
+        window.location.href.match(/https:\/\/app\.studentaanhuis\.nl\/appointments\?ticket=.+/)) this.ColorAppointmentOptions();
+
         this.client.Start();
         this.server.StartListen();
         integration.Enable();
+    }
+
+    async ColorAppointmentOptions() {
+        var observer = new MutationObserver(() => {
+            this.ApplyAppointmentOptionColors();
+        });
+        var appointmentsContainer = this.FindAppointmentsContainer();
+        while(!appointmentsContainer) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            appointmentsContainer = this.FindAppointmentsContainer();
+        }
+        observer.observe(appointmentsContainer, { attributes: true, childList: true, subtree: true });
+        this.ApplyAppointmentOptionColors();
+    }
+
+    ApplyAppointmentOptionColors() {
+        var options = Array.from(document.querySelectorAll("label > input")).map(x => x.parentElement);
+        options = options.slice(0,options.length - 1); //slice out andere datum & tijd
+        options.forEach(x => {
+            const innerText = x.innerText;
+            const afstandBuitenGebiedResults = /\+(.+) km/.exec(innerText);
+            var hasCapaciteiten = !(x.querySelector("svg")?.classList?.contains("text-danger-500"));
+            if(!innerText.match("Capaciteiten")) hasCapaciteiten = true;
+            if(hasCapaciteiten && !afstandBuitenGebiedResults) {
+                x.style.backgroundColor = "#e3fff2";
+                return;
+            }
+            const afstandBuitenGebied = afstandBuitenGebiedResults ? parseFloat(afstandBuitenGebiedResults[1]) : undefined;
+            if(hasCapaciteiten && afstandBuitenGebied && afstandBuitenGebied < 0.4) {
+                x.style.backgroundColor = "#fff2b8";
+                return;
+            }
+            x.style.backgroundColor = "#ffdfdf";
+        });
+    }
+
+    FindAppointmentsContainer() {
+        return document.querySelector("#app > main > div > div > section > section > section");
     }
 
     async SendDetailsToSteam() {
