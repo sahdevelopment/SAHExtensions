@@ -4,7 +4,7 @@ export const Steam = {
     GetKCCCampagne() {
         return Array.from(document.querySelectorAll("div.campagneContainer"))
         .filter(x => /Dubbele\svoorfietskosten/.match(x.innerText))
-        .find(x => x);
+        .find(x => x?.style?.display === "block");
     },
 
     SetBox(PID, content) {
