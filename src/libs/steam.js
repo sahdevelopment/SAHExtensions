@@ -1,15 +1,33 @@
+import { ErrorHandler } from "./error-handler";
+
 export const Steam = {
+    GetKCCCampagne() {
+        return Array.from(document.querySelectorAll("div.campagneContainer"))
+        .filter(x => /Dubbele\svoorfietskosten/.match(x.innerText))
+        .find(x => x?.style?.display === "block");
+    },
+
     SetBox(PID, content) {
         if(!content) return false;
         const box = document.getElementById(`boxPID_${PID}`);
         if(!box) {
-            console.error(`Box with PID ${PID} could not be found!`);
+            ErrorHandler.Error(`Box with PID ${PID} could not be found!`);
             return false;
         }
         if(box.value && box.value.length > 0) return;
         box.value += content;
         box.dispatchEvent(new Event("input", { bubbles: true }));
         box.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+
+    GetBox(PID) {
+        const box = document.getElementById(`boxPID_${PID}`);
+        if(!box) {
+            ErrorHandler.Error(`Box with PID ${PID} could not be found!`);
+            return undefined;
+        }
+        if((!box.value) || box.value.length < 1) return undefined;
+        return box.value;
     },
 
     SetDropdowns(values) {
@@ -79,5 +97,14 @@ export const Steam = {
         textArea.value = value;
         textArea.dispatchEvent(new Event("input", { bubbles: true }));
         textArea.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+
+    GetActiveRecord() {
+        if(!unsafeWindow.belscherm) return undefined;
+        return unsafeWindow.belscherm.activeRecord;
+    },
+
+    GetRecordType(record) {
+        return record?.campagne?.data?.campagne[0]?.naam;
     }
 };

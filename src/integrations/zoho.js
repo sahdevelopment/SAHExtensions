@@ -10,7 +10,8 @@ import { Config } from "../libs/global-values";
 import { Toast } from "../libs/toast-output.js";
 import { ErrorHandler } from "../libs/error-handler.js";
 import ZohoCSS from "../css/zoho.css";
-import ZohoHTML from "../html/zoho.html";
+import ZohoCustomerHTML from "../html/zohoCustomer.html";
+import ZohoTicketHTML from "../html/zohoTicket.html";
 
 export class ZohoIntegration extends Integration {
     urlRegex = /https:\/\/desk\.zoho\.eu\/agent\/sahnl.*/;
@@ -30,12 +31,18 @@ export class ZohoIntegration extends Integration {
         //Zoho
         this.zoho = new Zoho();
         const collector = new TokenCollector();
-        collector.CollectToken(token => this.zoho.LoadToken(token));
+        let tokensCollected = false;
+        let onTokensCollected = [];
+        collector.CollectToken(token => {
+            this.zoho.LoadToken(token);
+            tokensCollected = true;
+            for(let i = 0; i < onTokensCollected.length; i++) onTokensCollected[i]();
+        });
 
         //Communication
         const host = "zoho";
         this.client = new TabClient(host);
-        this.client.AddOnSendFailedHandler((toHost, path, payload) =>  ErrorHandler.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
+        this.client.AddOnSendFailedHandler((toHost, _, __) =>  ErrorHandler.Error(`Kon niet communiceren met ${toHost}, is het tabje open?`));
 
         const mainTab = new MainTabMonitor("ZOHO-MAIN-TAB-LOCK");
         mainTab.OnPromote(() => {
@@ -43,6 +50,7 @@ export class ZohoIntegration extends Integration {
 
             this.server.Map("openCustomer", async(req) => await this.OpenCustomer(req));
             this.server.Map("sendHoaAppointmentToSteam", async(req) => await this.SendHOAAppointmentToSteam(req));
+            this.server.Map("openOrCreateCustomer", async(req) => await this.OpenOrCreateCustomer(req));
 
             this.server.StartListen();
 
@@ -52,7 +60,10 @@ export class ZohoIntegration extends Integration {
 
         //Integration
         TM.AddStyle(ZohoCSS);
-        const integration = new HtmlIntegration(ZohoHTML, "zoho-integrations", () => {
+        const isTicket = /.+\/tickets\/details\/.+/.test(window.location.href);
+        const integration = new HtmlIntegration(isTicket ? ZohoTicketHTML : ZohoCustomerHTML, "zoho-integrations", () => {
+            if(isTicket) return document.querySelector(".zd_v2-ticketleftpanelform-propertiesSection");
+
             const customerPanel = document.querySelector("aside[aria-label='Contact Information']");
             if(!customerPanel) return undefined;
             return customerPanel.querySelector(".zd_v2-customerprofile-staticSectionCnt");
@@ -61,9 +72,32 @@ export class ZohoIntegration extends Integration {
         integration.OnClick("toSteamBtn", async() => await this.SendCurrentToSteam());
         integration.OnClick("toNexusBtn", async() => await this.SendCurrentToNexus());
 
+        if(isTicket) {
+            integration.OnClick("toEditTicket", () => window.location.href = window.location.href.replace("details", "edit"));
+            integration.OnClick("toEditCustomer", async() => await this.EditCustomer());
+            integration.OnClick("toCreateAppointment", this.CreateAppointment.bind(this));
+
+            let htmlInjected = false;
+            integration.AddPostInjectionHandler(() => {
+                htmlInjected = true;
+                if(tokensCollected) this.MonitorTicket();
+            });
+            onTokensCollected.push(() => {
+                if(htmlInjected) this.MonitorTicket();
+            });
+        }
+
         this.client.Start();
         integration.Enable();        
     }
+
+    async MonitorTicket() {
+        this.UpdateCustomerProfileStatus();
+        const oldUrl = window.location.href;
+        while(window.location.href === oldUrl) await new Promise(r => setTimeout(r, 500));
+        if(/.+\/tickets\/details\/.+/.test(window.location.href)) this.MonitorTicket();
+    }
+
 
     async GetCustomerID(req) {
         const query = req.data.query;
@@ -92,6 +126,23 @@ export class ZohoIntegration extends Integration {
 
         const customerID = customers[0];
         return [true, customerID];
+    }
+
+    async OpenOrCreateCustomer(req) {
+        if(!req || !req.data) return;
+
+        const [success, customerID] = await this.GetCustomerID(req);
+        if(success) {
+            const url = `https://desk.zoho.eu/agent/sahnl/sahnl/klanten/details/${customerID}`;
+            
+            if(Config.Get("general.zohonewtab")) window.open(url);
+            else window.location.href = url;
+
+            return;
+        }
+
+        //TODO open create customer
+        Toast.Info("Klant bestaat nog niet, dit moet nog gefixt worden TODO");
     }
 
     async OpenCustomer(req) {
@@ -130,8 +181,32 @@ export class ZohoIntegration extends Integration {
         this.client.SendTabRequest("steam", "fillForm", request);
     }
 
+    async EditCustomer() {
+        const customerID = await this.zoho.GetCurrentCustomerID();
+        if(!customerID) {
+            ErrorHandler.Error("Kan klant niet bewerken, kon klant ID niet verzamelen");
+            return;
+        }
+        const editUrl = `https://desk.zoho.eu/agent/sahnl/sahnl/klanten/edit/${customerID}`;
+        Object.assign(document.createElement("a"), {
+            target: "_blank",
+            rel: "noopener noreferrer",
+            href: editUrl,
+        }).click();
+    }
+
+    CreateAppointment() {
+        const ticketID = this.zoho.GetCurrentTicketID();
+        const planUrl = `https://app.studentaanhuis.nl/appointments?ticket=${ticketID}`;
+        Object.assign(document.createElement("a"), {
+            target: "_blank",
+            rel: "noopener noreferrer",
+            href: planUrl,
+        }).click();
+    }
+
     async SendCurrentToSteam() {
-        const customerID = this.zoho.GetCurrentCustomerID();
+        const customerID = await this.zoho.GetCurrentCustomerID();
         if(!customerID) {
             ErrorHandler.Error("Kan klant niet naar steam sturen, klant ID ongeldig");
             return;
@@ -151,7 +226,7 @@ export class ZohoIntegration extends Integration {
     }
 
     async SendCurrentToNexus() {
-        const customerID = this.zoho.GetCurrentCustomerID();
+        const customerID = await this.zoho.GetCurrentCustomerID();
         if(!customerID) {
             ErrorHandler.Error("Kan klant niet naar nexus sturen, klant ID ongeldig");
             return;
@@ -171,5 +246,63 @@ export class ZohoIntegration extends Integration {
             rel: "noopener noreferrer",
             href: `https://app.studentaanhuis.nl/?search=${customerNumber}`,
         }).click();
+    }
+
+    async UpdateCustomerProfileStatus() {
+        const status = document.getElementById("sah-ticket-profile-status");
+        const avg = document.getElementById("sah-ticket-avg-check");
+
+        if(!status || !avg) {
+            ErrorHandler.Error("Automatische klant check werkt niet omdat de HTML niet aan de pagina is toegevoegd.");
+            return;
+        }
+
+        status.innerText = "Klant profiel laden...";
+        status.classList.toggle("sah-ticket-status-bad", false);
+        status.classList.toggle("sah-ticket-status-good", false);
+        avg.innerText = "";
+        
+        const customerID = await this.zoho.GetCurrentCustomerID();
+        if(!customerID) {
+            ErrorHandler.Error("Kan klant profiel niet vinden, klant ID ongeldig");
+            return;
+        }
+        
+        const customer = await this.zoho.GetCustomerDetails(customerID);
+        if(!customer) {
+            ErrorHandler.Error("Kan klant profiel niet laden, klant niet gevonden.");
+            return;
+        }
+
+        if(!this.ValidateCustomer(customer)) {
+            status.classList.toggle("sah-ticket-status-bad", true);
+            status.classList.toggle("sah-ticket-status-good", false);
+            status.innerText = "Klant profiel incompleet";
+            avg.innerText = "Vul het klantprofiel aan!";
+            return;
+        }
+
+        status.innerText = "Klant profiel compleet";
+        status.classList.toggle("sah-ticket-status-good", true);
+        status.classList.toggle("sah-ticket-status-bad", false);
+        const houseNumberGetter = /.+\s([0-9]+.*)/;
+        const results = houseNumberGetter.exec(customer.street);
+        if(!results || results.length < 2 || !results[1]) {
+            ErrorHandler.Error(`Kon huisnummer niet vinden in ${customer.street}`);
+            return;
+        }
+        avg.innerText = `AVG Check: ${customer.zip}, ${results[1]}`;
+    }
+
+    ValidateCustomer(customer) {
+        if(!customer) return false;
+        if(!customer.lastName) return false;
+        if(!customer.email) return false;
+        if(!customer.zip) return false;
+        if(!customer.street) return false;
+        if(!customer.city) return false;
+        if(!customer.phone) return false;
+        if(!customer.cf.cf_customer_number) return false;
+        return true;
     }
 }
