@@ -296,7 +296,6 @@ export class ZohoIntegration extends Integration {
 
     ValidateCustomer(customer) {
         if(!customer) return false;
-        if(!customer.firstName) return false;
         if(!customer.lastName) return false;
         if(!customer.email) return false;
         if(!customer.zip) return false;
